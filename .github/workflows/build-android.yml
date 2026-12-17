@@ -1,0 +1,77 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'l2-unity/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Unity project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f l2-unity/ProjectSettings/ProjectVersion.txt
+          test -f l2-unity/Packages/manifest.json
+          test -f l2-unity/ProjectSettings/EditorBuildSettings.asset
+          if grep -Eq '"com.antigravity.ide"[[:space:]]*:[[:space:]]*"file:com.antigravity.ide"' l2-unity/Packages/manifest.json \
+            && [ ! -f l2-unity/Packages/com.antigravity.ide/package.json ]; then
+            echo "::error::The manifest references the missing local package com.antigravity.ide. Commit that package or remove the dependency before building."
+            exit 1
+          fi
+
+      - name: Check Unity license secrets
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Add these GitHub Actions secrets before running the build: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Build Android APK
+        uses: game-ci/unity-builder@v6.0.1
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: l2-unity
+          targetPlatform: Android
+          androidExportType: androidPackage
+          buildsPath: build
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage2-android-apk
+          path: build/Android
+          if-no-files-found: error
+          retention-days: 14
